@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { sessionSockets, connectPlayer, ensureResumeToken } from '../../shared/sessionRegistry.js';
 import { makeRoomId } from '../../shared/utils.js';
 import {
@@ -87,6 +88,8 @@ export function registerSkribblHandlers(io, socket, socketState, context) {
         useCustomOnly: false
       },
       usedWords: [],
+      recentWords: [],
+      offeredWords: [],
       playerRecords: {}
     }
 
@@ -334,7 +337,7 @@ export function registerSkribblHandlers(io, socket, socketState, context) {
       // a startup exception from leaving a half-started room.
       const playerIds = Array.from(new Set(eligiblePlayers.map(p => p.id)))
       for (let i = playerIds.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1))
+        const j = crypto.randomInt(0, i + 1)
         ;[playerIds[i], playerIds[j]] = [playerIds[j], playerIds[i]]
       }
 

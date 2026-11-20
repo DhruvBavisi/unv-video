@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import defaultWords from './drawWords.json' with { type: 'json' };
 import { sessionSockets, connectPlayer, ensureResumeToken } from '../../shared/sessionRegistry.js';
 import { makeRoomId, shuffle } from '../../shared/utils.js';
@@ -190,6 +191,8 @@ export function getSafeStateForPlayer(room, playerId) {
     wordChoices: (isDrawer && room.phase === 'WORD_CHOICE') ? room.wordChoices : undefined,
     selectedWord: (isDrawer || isReveal || hasGuessed) ? room.selectedWord : undefined,
     usedWords: undefined,
+    recentWords: undefined,
+    offeredWords: undefined,
     revealIndices: undefined,
     hintRevealed: undefined,
     strokes: undefined,
@@ -276,6 +279,13 @@ export function startDrawingTurn(room, word, isResume = false, resumeDurationMs 
     if (word && !room.usedWords.includes(word.toLowerCase())) {
       room.usedWords.push(word.toLowerCase())
     }
+    room.recentWords = room.recentWords || []
+    if (word && !room.recentWords.includes(word.toLowerCase())) {
+      room.recentWords.push(word.toLowerCase())
+      if (room.recentWords.length > 1000) {
+        room.recentWords.shift()
+      }
+    }
     room.phase = 'DRAWING'
     room.roundStartedAt = Date.now()
     room.strokes = []
@@ -320,8 +330,8 @@ export function startDrawingTurn(room, word, isResume = false, resumeDurationMs 
         }
       }
       for (let i = revealIndices.length - 1; i > 0; i--) {
-         const j = Math.floor(Math.random() * (i + 1));
-         [revealIndices[i], revealIndices[j]] = [revealIndices[j], revealIndices[i]];
+        const j = crypto.randomInt(0, i + 1);
+        [revealIndices[i], revealIndices[j]] = [revealIndices[j], revealIndices[i]];
       }
       room.revealIndices = revealIndices
       room.hintsToGive = Math.min(word.length <= 4 ? 1 : numHints, Math.max(0, revealIndices.length - 1))
@@ -546,7 +556,7 @@ export function endDrawRound(room, { broadcast = true, scheduleNext = true, orig
         }
 
         for (let i = playerIds.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1))
+          const j = crypto.randomInt(0, i + 1)
           const temp = playerIds[i]
           playerIds[i] = playerIds[j]
           playerIds[j] = temp
@@ -582,7 +592,9 @@ export function endDrawRound(room, { broadcast = true, scheduleNext = true, orig
 
 export function generateWordChoices(room) {
   room.usedWords = room.usedWords || []
-  
+  room.recentWords = room.recentWords || []
+  room.offeredWords = room.offeredWords || []
+
   let customWords = []
   if (Array.isArray(room.configuration?.customWords)) {
     customWords = room.configuration.customWords.map(w => typeof w === 'string' ? w.trim() : '').filter(Boolean)
@@ -608,8 +620,8 @@ export function generateWordChoices(room) {
   const seen = new Set()
   pool = pool.filter(w => {
     if (!w || typeof w !== 'string') return false
-    const key = w.toLowerCase()
-    if (seen.has(key)) return false
+    const key = w.toLowerCase().trim()
+    if (!key || seen.has(key)) return false
     seen.add(key)
     return true
   })
@@ -618,11 +630,16 @@ export function generateWordChoices(room) {
     pool = [...defaultWords]
   }
 
-  // Remove already-used words (case-insensitive)
-  let eligible = pool.filter(w => !room.usedWords.includes(w.toLowerCase()))
+  const count = Math.max(1, room.configuration?.wordCount || 3)
+
+  // Fast set lookup
+  const usedSet = new Set(room.usedWords.map(w => w.toLowerCase()))
+
+  // 1. Remove words already played in this game
+  let eligible = pool.filter(w => !usedSet.has(w.toLowerCase()))
   
-  // If all eligible words in pool have been exhausted, recycle the pool
-  if (eligible.length === 0 && pool.length > 0) {
+  // If all eligible words in pool have been exhausted for this game, recycle current game usedWords
+  if (eligible.length < count && pool.length > 0) {
     room.usedWords = []
     eligible = [...pool]
   }
@@ -631,17 +648,69 @@ export function generateWordChoices(room) {
     eligible = [...defaultWords]
   }
 
-  // Fisher-Yates shuffle on a copy
-  const shuffled = [...eligible]
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    const temp = shuffled[i]
-    shuffled[i] = shuffled[j]
-    shuffled[j] = temp
+  // 2. Filter out words played recently in prior games in this room (room.recentWords)
+  // Bound recentWords window so we never starve candidate pool (at most 80% of pool or 1000 words)
+  const maxRecent = Math.max(0, Math.min(1000, Math.floor(pool.length * 0.8)))
+  while (room.recentWords.length > maxRecent) {
+    room.recentWords.shift()
   }
-  
-  const count = room.configuration?.wordCount || 3
-  return shuffled.slice(0, Math.min(count, shuffled.length))
+
+  const recentSet = new Set(room.recentWords.map(w => w.toLowerCase()))
+  let freshCandidates = eligible.filter(w => !recentSet.has(w.toLowerCase()))
+
+  // Progressively relax recentWords if needed to ensure at least count candidates
+  if (freshCandidates.length < count) {
+    while (freshCandidates.length < Math.min(count * 3, eligible.length) && room.recentWords.length > 0) {
+      const evicted = room.recentWords.shift()
+      recentSet.delete(evicted)
+      freshCandidates = eligible.filter(w => !recentSet.has(w.toLowerCase()))
+    }
+  }
+
+  const candidatePool = freshCandidates.length >= count ? freshCandidates : eligible
+
+  // 3. Avoid immediately re-offering unchosen words from recent turns (room.offeredWords cooldown)
+  const maxOffered = Math.max(count * 2, Math.min(30, Math.floor(candidatePool.length * 0.5)))
+  while (room.offeredWords.length > maxOffered) {
+    room.offeredWords.shift()
+  }
+
+  const offeredSet = new Set(room.offeredWords.map(w => w.toLowerCase()))
+  const unofferedCandidates = candidatePool.filter(w => !offeredSet.has(w.toLowerCase()))
+
+  // Cryptographic Fisher-Yates shuffle
+  const cryptoShuffle = (arr) => {
+    const res = [...arr]
+    for (let i = res.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(0, i + 1)
+      const temp = res[i]
+      res[i] = res[j]
+      res[j] = temp
+    }
+    return res
+  }
+
+  let selectedChoices = []
+  if (unofferedCandidates.length >= count) {
+    const shuffledUnoffered = cryptoShuffle(unofferedCandidates)
+    selectedChoices = shuffledUnoffered.slice(0, count)
+  } else {
+    const shuffledUnoffered = cryptoShuffle(unofferedCandidates)
+    const needed = count - shuffledUnoffered.length
+    const pickedSet = new Set(shuffledUnoffered.map(w => w.toLowerCase()))
+    const remainderPool = cryptoShuffle(candidatePool.filter(w => !pickedSet.has(w.toLowerCase())))
+    selectedChoices = [...shuffledUnoffered, ...remainderPool.slice(0, needed)]
+  }
+
+  // Final cryptographic shuffle so slot positions are uniformly randomized
+  selectedChoices = cryptoShuffle(selectedChoices)
+
+  // Track offered choices in cooldown window
+  for (const w of selectedChoices) {
+    room.offeredWords.push(w.toLowerCase())
+  }
+
+  return selectedChoices
 }
 
 export function isDrawSocketOwner(sessionId, socket) {
@@ -763,6 +832,9 @@ export function resetDrawRoomToLobby(room) {
   room.turnScores = {}
   room.reactions = {}
   room.usedWords = []
+  room.offeredWords = []
+  // Note: room.recentWords is intentionally preserved across game resets so
+  // consecutive games in the same room continue to receive fresh words!
   room.turnSequence = 0
   room.roundEndsAt = null
   room.wordChoiceEndsAt = null
