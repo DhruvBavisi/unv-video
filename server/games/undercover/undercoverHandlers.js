@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { MAX_CLUE_LENGTH, MAX_CHAT_LENGTH } from '../../../shared/game-limits.js';
 import { sessionSockets, connectPlayer, ensureResumeToken } from '../../shared/sessionRegistry.js';
 import { makeRoomId, shuffle } from '../../shared/utils.js';

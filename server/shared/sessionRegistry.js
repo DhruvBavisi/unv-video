@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+
 export const sessionSockets = new Map();
 
 export function registerSessionSocket(sessionId, socket, io) {

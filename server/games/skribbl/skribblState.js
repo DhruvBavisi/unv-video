@@ -1,7 +1,13 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import crypto from 'crypto';
-import defaultWords from './drawWords.json' with { type: 'json' };
 import { sessionSockets, connectPlayer, ensureResumeToken } from '../../shared/sessionRegistry.js';
 import { makeRoomId, shuffle } from '../../shared/utils.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const defaultWords = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'drawWords.json'), 'utf8'));
 
 let serverIo = null;
 export function setSkribblIo(io) {

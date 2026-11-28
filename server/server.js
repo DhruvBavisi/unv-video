@@ -49,12 +49,12 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const envPath = path.resolve(__dirname, '../.env.local')
 
-if (fs.existsSync(envPath)) {
+if (process.env.NODE_ENV !== 'production' && fs.existsSync(envPath)) {
   const envFile = fs.readFileSync(envPath, 'utf-8')
   envFile.split('\n').forEach(line => {
     const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/)
-    if (match) {
-      process.env[match[1]] = match[2]
+    if (match && process.env[match[1]] === undefined) {
+      process.env[match[1]] = match[2].trim()
     }
   })
 }
@@ -79,14 +79,17 @@ if (IS_DEV_BOTS_ENABLED) {
   })
 }
 
-const originList = (process.env.FRONTEND_ORIGIN || 'http://localhost:5173')
+const rawFrontendOrigin = (process.env.FRONTEND_ORIGIN || '').trim()
+const originList = (
+  rawFrontendOrigin ||
+  (process.env.NODE_ENV === 'production' ? 'https://investigation-room.vercel.app' : 'http://localhost:5173')
+)
   .split(',')
   .map((s) => normalizeOrigin(s))
   .filter(Boolean)
 
-if (process.env.NODE_ENV === 'production' && originList.join(',') === 'http://localhost:5173') {
-  console.error('[CONFIG] FRONTEND_ORIGIN must be set in production (comma-separated list supported). Exiting.')
-  process.exit(1)
+if (process.env.NODE_ENV === 'production' && !rawFrontendOrigin) {
+  console.warn('[CONFIG] FRONTEND_ORIGIN is not set in production; defaulting to https://investigation-room.vercel.app')
 }
 
 const corsOptions = {
@@ -267,14 +270,26 @@ io.on('connection', (socket) => {
 
   socket.on('register', ({ sessionId, resumeToken, roomId: clientRoomId }) => {
     if (!sessionId || typeof sessionId !== 'string') return
-    socketState.currentSessionId = sessionId
 
-    // If client provided neither a roomId nor a resumeToken, this is simply a socket registration,
-    // not a session restoration attempt. Do not emit session-no-room.
+    // If client provided neither a roomId nor a resumeToken, allow fresh socket
+    // registration only when the sessionId does not already belong to an active room.
     if (!clientRoomId && !resumeToken) {
+      const inActiveRoom = Boolean(
+        findRoomByPlayer(sessionId).room ||
+        findDrawRoomByPlayer(sessionId).room ||
+        findCodenamesRoomByPlayer(sessionId).room
+      )
+      if (inActiveRoom) {
+        console.warn('[AUTH] unauthenticated register rejected for active room session', { sessionId })
+        socket.emit('session-expired')
+        return
+      }
+      socketState.currentSessionId = sessionId
       connectPlayer(socket, sessionId, io)
       return
     }
+
+    socketState.currentSessionId = sessionId
 
     let roomId = null
     let room = null

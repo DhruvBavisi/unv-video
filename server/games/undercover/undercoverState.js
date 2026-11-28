@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { SPECIAL_ROLES } from '../../../src/games/undercover/data/specialRoles.js';
 import { onRoundStart, onVoteTallied, onElimination, onGameEnd } from './specialRolesHooks.js';
