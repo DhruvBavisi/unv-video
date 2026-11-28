@@ -92,8 +92,8 @@ console.log('PASS: Direct Undercover navigation without skeleton loading screen 
 // 8. Verify production server URL resolution and warming
 const { getServerUrl } = await import('../src/shared/realtime/socket.js')
 assert.strictEqual(typeof getServerUrl, 'function', 'getServerUrl must be exported')
-assert.ok(socketCode.includes('word-party'), 'socket.js must filter out legacy word-party servers')
-assert.ok(socketCode.includes('https://undercover-server.onrender.com'), 'socket.js must use undercover-server.onrender.com in production')
+assert.ok(!socketCode.includes("rawUrl.includes('word-party')"), 'socket.js must not strip word-party-6p2p.onrender.com URLs')
+assert.ok(socketCode.includes('https://word-party-6p2p.onrender.com'), 'socket.js must use word-party-6p2p.onrender.com in production')
 assert.ok(socketCode.includes('startServerWarming'), 'socket.js must export and implement startServerWarming')
 
 const viteConfigCode = fs.readFileSync(path.join(rootDir, 'vite.config.js'), 'utf-8')

@@ -16,12 +16,7 @@ export function getServerUrl() {
     procEnv.VITE_SOCKET_URL ||
     procEnv.SOCKET_URL ||
     ''
-  ).trim()
-
-  // Filter out dead or legacy servers (e.g. old word-party endpoints from previous configs)
-  if (rawUrl.includes('word-party')) {
-    rawUrl = ''
-  }
+  ).trim().replace(/\/+$/, '')
 
   if (rawUrl) {
     return rawUrl
@@ -29,7 +24,7 @@ export function getServerUrl() {
 
   // Canonical production server on Render
   if (metaEnv.PROD || (typeof window !== 'undefined' && window.location.hostname.includes('vercel.app'))) {
-    return 'https://undercover-server.onrender.com'
+    return 'https://word-party-6p2p.onrender.com'
   }
 
   return (typeof window !== 'undefined' && window.location.origin ? window.location.origin : 'http://localhost:3001').trim()
